@@ -28,6 +28,14 @@ export enum TeamMemberRole {
   Member = "member",
 }
 
+export enum PointSource {
+  LessonComplete = "lesson_complete",
+  QuizPassed = "quiz_passed",
+  QuizPerfect = "quiz_perfect",
+  StreakBonus = "streak_bonus",
+  Backfill = "backfill",
+}
+
 // ─── Tables ───
 
 export const users = sqliteTable("users", {
@@ -249,6 +257,38 @@ export const videoWatchEvents = sqliteTable("video_watch_events", {
     .references(() => lessons.id),
   eventType: text("event_type").notNull(),
   positionSeconds: real("position_seconds").notNull(),
+  createdAt: text("created_at")
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
+});
+
+export const userPoints = sqliteTable("user_points", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id")
+    .notNull()
+    .unique()
+    .references(() => users.id),
+  totalPoints: integer("total_points").notNull().default(0),
+  level: integer("level").notNull().default(1),
+  currentStreakDays: integer("current_streak_days").notNull().default(0),
+  longestStreakDays: integer("longest_streak_days").notNull().default(0),
+  lastActiveDate: text("last_active_date"),
+  createdAt: text("created_at")
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
+  updatedAt: text("updated_at")
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
+});
+
+export const pointTransactions = sqliteTable("point_transactions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id")
+    .notNull()
+    .references(() => users.id),
+  points: integer("points").notNull(),
+  source: text("source").notNull().$type<PointSource>(),
+  sourceId: integer("source_id"),
   createdAt: text("created_at")
     .notNull()
     .$defaultFn(() => new Date().toISOString()),

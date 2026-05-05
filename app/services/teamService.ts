@@ -1,5 +1,5 @@
 import { eq, and } from "drizzle-orm";
-import { db } from "~/db";
+import { getDb } from "~/db";
 import { teams, teamMembers, TeamMemberRole } from "~/db/schema";
 
 // ─── Team Service ───
@@ -7,7 +7,7 @@ import { teams, teamMembers, TeamMemberRole } from "~/db/schema";
 // One team per user (auto-created on first team purchase).
 
 export function createTeam() {
-  return db.insert(teams).values({}).returning().get();
+  return getDb().insert(teams).values({}).returning().get();
 }
 
 export function addTeamMember(
@@ -15,7 +15,7 @@ export function addTeamMember(
   userId: number,
   role: TeamMemberRole
 ) {
-  return db
+  return getDb()
     .insert(teamMembers)
     .values({ teamId, userId, role })
     .returning()
@@ -23,7 +23,7 @@ export function addTeamMember(
 }
 
 export function getTeamForAdmin(userId: number) {
-  const membership = db
+  const membership = getDb()
     .select()
     .from(teamMembers)
     .where(
@@ -36,7 +36,7 @@ export function getTeamForAdmin(userId: number) {
 
   if (!membership) return undefined;
 
-  return db.select().from(teams).where(eq(teams.id, membership.teamId)).get();
+  return getDb().select().from(teams).where(eq(teams.id, membership.teamId)).get();
 }
 
 export function getOrCreateTeamForUser(userId: number) {
@@ -53,7 +53,7 @@ export function isTeamAdmin(userId: number) {
 }
 
 export function getTeamMembers(teamId: number) {
-  return db
+  return getDb()
     .select()
     .from(teamMembers)
     .where(eq(teamMembers.teamId, teamId))

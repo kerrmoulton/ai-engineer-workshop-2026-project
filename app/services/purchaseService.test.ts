@@ -1,16 +1,11 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, seedBaseData } from "~/test/setup";
 import * as schema from "~/db/schema";
+import { setTestDb } from "~/test/testDb";
 
 let testDb: ReturnType<typeof createTestDb>;
 let base: ReturnType<typeof seedBaseData>;
-
-vi.mock("~/db", () => ({
-  get db() {
-    return testDb;
-  },
-}));
 
 import {
   createPurchase,
@@ -24,6 +19,7 @@ describe("purchaseService", () => {
   beforeEach(() => {
     testDb = createTestDb();
     base = seedBaseData(testDb);
+    setTestDb(testDb);
   });
 
   // ─── Create Purchase ───

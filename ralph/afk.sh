@@ -20,7 +20,7 @@ for ((i=1; i<=$1; i++)); do
   issues=$(cat issues/*.md 2>/dev/null || echo "No issues found")
   prompt=$(cat ralph/prompt.md)
 
-  docker sandbox run claude . -- \
+  claude --permission-mode auto . \
     --verbose \
     --print \
     --output-format stream-json \

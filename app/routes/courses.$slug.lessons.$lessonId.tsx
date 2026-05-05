@@ -17,6 +17,17 @@ import {
   markLessonInProgress,
 } from "~/services/progressService";
 import {
+  awardPoints,
+  updateStreak,
+  checkAndAwardStreakBonus,
+  hasEarnedLessonPoints,
+  hasPassedQuiz,
+  getOrCreateUserPoints,
+  getLevelTitle,
+  getUserGamificationProfile,
+} from "~/services/gamificationService";
+import { PointSource } from "~/db/schema";
+import {
   getLastWatchPosition,
   calculateWatchProgress,
 } from "~/services/videoTrackingService";
@@ -281,6 +292,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     pppBlocked,
     pppBlockedCountry,
     pppPurchaseCountry,
+    currentStreak: currentUserId ? getUserGamificationProfile(currentUserId).currentStreak : 0,
   };
 }
 
@@ -302,6 +314,22 @@ export async function action({ params, request }: Route.ActionArgs) {
 
   if (intent === "mark-complete") {
     markLessonComplete(currentUserId, lessonId);
+
+    if (!hasEarnedLessonPoints(currentUserId, lessonId)) {
+      const prevProfile = getOrCreateUserPoints(currentUserId);
+      awardPoints(currentUserId, PointSource.LessonComplete, lessonId, 10);
+      updateStreak(currentUserId);
+      checkAndAwardStreakBonus(currentUserId);
+      const newProfile = getOrCreateUserPoints(currentUserId);
+      return {
+        success: true,
+        xpEarned: 10,
+        leveledUp: newProfile.level > prevProfile.level,
+        level: newProfile.level,
+        levelTitle: getLevelTitle(newProfile.level),
+      };
+    }
+
     return { success: true };
   }
 
@@ -328,7 +356,40 @@ export async function action({ params, request }: Route.ActionArgs) {
       throw data("Failed to score quiz", { status: 500 });
     }
 
-    return { quizResult: result };
+    let xpEarned = 0;
+    let leveledUp = false;
+    let streakBonusAwarded = false;
+    let newLevel = 0;
+    let newLevelTitle = "";
+    if (result.passed) {
+      const prevProfile = getOrCreateUserPoints(currentUserId);
+      const firstPass = !hasPassedQuiz(currentUserId, quizId);
+      if (firstPass) {
+        const isPerfect = result.score >= 1.0;
+        awardPoints(currentUserId, PointSource.QuizPassed, quizId, 15);
+        xpEarned = isPerfect ? 25 : 15;
+        if (isPerfect) {
+          awardPoints(currentUserId, PointSource.QuizPerfect, quizId, 10);
+        }
+      }
+      updateStreak(currentUserId);
+      streakBonusAwarded = checkAndAwardStreakBonus(currentUserId);
+      if (streakBonusAwarded) xpEarned += 20;
+      const updatedProfile = getOrCreateUserPoints(currentUserId);
+      newLevel = updatedProfile.level;
+      newLevelTitle = getLevelTitle(newLevel);
+      leveledUp = newLevel > prevProfile.level;
+    }
+
+    return {
+      quizResult: result,
+      xpEarned,
+      leveledUp,
+      isPerfect: result.passed && result.score >= 1.0,
+      streakBonusAwarded,
+      level: newLevel,
+      levelTitle: newLevelTitle,
+    };
   }
 
   throw data("Invalid action", { status: 400 });
@@ -382,17 +443,22 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
     pppBlocked,
     pppBlockedCountry,
     pppPurchaseCountry,
+    currentStreak,
   } = loaderData;
   const [autoplay, toggleAutoplay] = useAutoplay();
   const fetcher = useFetcher({ key: `mark-complete-${lesson.id}` });
   const quizFetcher = useFetcher({ key: `quiz-${lesson.id}` });
   const navigate = useNavigate();
 
+  const justCompleted = fetcher.data?.success;
+  const lessonXpEarned = fetcher.data?.xpEarned;
+  const quizXpEarned = quizFetcher.data?.xpEarned ?? 0;
+  const xpEarned = lessonXpEarned ?? quizXpEarned;
+  const xpVisible = !!xpEarned;
+
   const isMarking =
     fetcher.state !== "idle" &&
     fetcher.formData?.get("intent") === "mark-complete";
-
-  const justCompleted = fetcher.data?.success;
 
   const isCompleted =
     lessonStatus === LessonProgressStatus.Completed || justCompleted;
@@ -406,6 +472,8 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
 
   const quizResult = quizFetcher.data?.quizResult ?? null;
   const isSubmittingQuiz = quizFetcher.state !== "idle";
+
+  const levelUpData = fetcher.data?.leveledUp ? { level: fetcher.data.level ?? 0, title: fetcher.data.levelTitle ?? "" } : null;
 
   if (pppBlocked) {
     const purchaseCountryName = pppPurchaseCountry
@@ -543,6 +611,7 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
               quizResult={quizResult}
               quizFetcher={quizFetcher}
               isSubmitting={isSubmittingQuiz}
+              currentStreak={currentStreak}
             />
           )}
 
@@ -641,6 +710,14 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
           </div>
         </div>
       </div>
+
+      <XpGainBanner amount={xpEarned} visible={xpVisible} streak={currentStreak} />
+      {levelUpData && (
+        <LevelUpModal
+          level={levelUpData.level}
+          levelTitle={levelUpData.title}
+        />
+      )}
     </div>
   );
 }
@@ -771,6 +848,7 @@ function QuizSection({
   quizResult,
   quizFetcher,
   isSubmitting,
+  currentStreak,
 }: {
   quiz: {
     id: number;
@@ -801,7 +879,13 @@ function QuizSection({
   } | null;
   quizFetcher: ReturnType<typeof useFetcher>;
   isSubmitting: boolean;
+  currentStreak: number;
 }) {
+  const quizFetcherData = quizFetcher.data as { xpEarned?: number; isPerfect?: boolean; streakBonusAwarded?: boolean } | undefined;
+  const hasXpData = quizFetcherData && "xpEarned" in quizFetcherData;
+  const xpEarned = hasXpData ? quizFetcherData.xpEarned : undefined;
+  const isPerfect = hasXpData ? quizFetcherData.isPerfect : undefined;
+  const streakBonusAwarded = hasXpData ? quizFetcherData.streakBonusAwarded : undefined;
   const [selectedAnswers, setSelectedAnswers] = useState<
     Record<number, number>
   >({});
@@ -859,6 +943,33 @@ function QuizSection({
                 </p>
               </div>
             </div>
+
+            {quizResult.passed && xpEarned !== undefined && xpEarned > 0 && (
+              <div className="mt-3 flex flex-wrap items-center gap-4">
+                <div className="flex items-center gap-1.5 rounded-full bg-green-100 px-3 py-1 text-sm font-semibold text-green-800 dark:bg-green-900/40 dark:text-green-300">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" className="shrink-0">
+                    <polygon points="12,2 15.09,8.26 22,9.27 17,14.14 18.18,21.02 12,17.77 5.82,21.02 7,14.14 2,9.27 8.91,8.26" />
+                  </svg>
+                  +{xpEarned} XP earned
+                </div>
+                {isPerfect && (
+                  <div className="rounded-full bg-amber-100 px-3 py-1 text-sm font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                    Perfect score! +10 bonus XP
+                  </div>
+                )}
+                {streakBonusAwarded && (
+                  <div className="rounded-full bg-orange-100 px-3 py-1 text-sm font-semibold text-orange-800 dark:bg-orange-900/40 dark:text-orange-300">
+                    🔥 Streak bonus +20 XP!
+                  </div>
+                )}
+                {currentStreak > 0 && (
+                  <div className="flex items-center gap-1 text-sm text-muted-foreground">
+                    <span>🔥</span>
+                    <span>{currentStreak}-day streak</span>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Per-question results */}
@@ -1011,6 +1122,65 @@ function QuizSection({
         </quizFetcher.Form>
       </CardContent>
     </Card>
+  );
+}
+
+function LevelUpModal({ level, levelTitle, onClose }: { level: number; levelTitle: string; onClose?: () => void }) {
+  const [visible, setVisible] = useState(true);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setVisible(false);
+      if (onClose) setTimeout(onClose, 300);
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [onClose]);
+
+  if (!visible) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center">
+      <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" />
+      <div className="relative animate-level-up bg-card rounded-2xl border border-primary/30 p-8 text-center shadow-2xl">
+        <div className="mb-4 text-6xl">🎉</div>
+        <div className="text-5xl font-extrabold text-primary mb-2">Level Up!</div>
+        <div className="text-3xl font-bold text-foreground mb-1">
+          Level {level}
+        </div>
+        <div className="text-xl text-muted-foreground">{levelTitle}</div>
+      </div>
+    </div>
+  );
+}
+
+function XpGainBanner({ amount, visible, streak }: { amount: number; visible: boolean; streak?: number }) {
+  const [show, setShow] = useState(false);
+
+  useEffect(() => {
+    if (visible && amount > 0) {
+      setShow(true);
+      const timer = setTimeout(() => setShow(false), 2200);
+      return () => clearTimeout(timer);
+    }
+  }, [visible, amount]);
+
+  if (!show) return null;
+
+  return (
+    <div className="fixed bottom-6 right-6 z-50 flex flex-col items-end gap-1">
+      <div className="flex items-center gap-2 rounded-full border border-primary/30 bg-primary px-4 py-2 text-sm font-bold text-primary-foreground shadow-xl animate-xp-float">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+          <polygon points="12,2 15.09,8.26 22,9.27 17,14.14 18.18,21.02 12,17.77 5.82,21.02 7,14.14 2,9.27 8.91,8.26" />
+        </svg>
+        +{amount} XP
+      </div>
+      {streak !== undefined && streak > 0 && (
+        <div className="flex items-center gap-1 rounded-full bg-card px-3 py-1 text-xs font-medium text-muted-foreground shadow-lg animate-xp-float">
+          <span>🔥</span>
+          <span>{streak}-day streak</span>
+        </div>
+      )}
+    </div>
   );
 }
 

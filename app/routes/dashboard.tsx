@@ -2,12 +2,14 @@ import { Link } from "react-router";
 import type { Route } from "./+types/dashboard";
 import { getUserEnrolledCourses } from "~/services/enrollmentService";
 import { calculateProgress, getCompletedLessonCount, getTotalLessonCount, getNextIncompleteLesson } from "~/services/progressService";
+import { getUserGamificationProfile, getRecentTransactions } from "~/services/gamificationService";
 import { getCurrentUserId } from "~/lib/session";
 import { Card, CardContent, CardFooter, CardHeader } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import { AlertTriangle, BookOpen, CheckCircle2, GraduationCap, PlayCircle } from "lucide-react";
 import { CourseImage } from "~/components/course-image";
+import { GamificationWidget } from "~/components/gamification-widget";
 import { data, isRouteErrorResponse } from "react-router";
 
 export function meta() {
@@ -59,7 +61,10 @@ export async function loader({ request }: Route.LoaderArgs) {
   const completedCourses = coursesWithProgress.filter((c) => c.isCompleted);
   const inProgressCourses = coursesWithProgress.filter((c) => !c.isCompleted);
 
-  return { inProgressCourses, completedCourses };
+  const gamificationProfile = getUserGamificationProfile(currentUserId);
+  const recentTxns = getRecentTransactions(currentUserId, 5);
+
+  return { inProgressCourses, completedCourses, gamificationProfile, recentTxns };
 }
 
 function DashboardCardSkeleton() {
@@ -102,7 +107,7 @@ export function HydrateFallback() {
 }
 
 export default function Dashboard({ loaderData }: Route.ComponentProps) {
-  const { inProgressCourses, completedCourses } = loaderData;
+  const { inProgressCourses, completedCourses, gamificationProfile, recentTxns } = loaderData;
   const totalCourses = inProgressCourses.length + completedCourses.length;
 
   return (
@@ -121,6 +126,19 @@ export default function Dashboard({ loaderData }: Route.ComponentProps) {
         <p className="mt-1 text-muted-foreground">
           Track your learning progress
         </p>
+      </div>
+
+      <div className="mb-8">
+        <GamificationWidget
+          totalPoints={gamificationProfile.totalPoints}
+          level={gamificationProfile.level}
+          levelTitle={gamificationProfile.levelTitle}
+          xpForCurrentLevel={gamificationProfile.xpForCurrentLevel}
+          xpForNextLevel={gamificationProfile.xpForNextLevel}
+          currentStreak={gamificationProfile.currentStreak}
+          longestStreak={gamificationProfile.longestStreak}
+          recentTransactions={recentTxns}
+        />
       </div>
 
       {totalCourses === 0 ? (

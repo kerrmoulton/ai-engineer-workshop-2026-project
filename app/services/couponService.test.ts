@@ -1,17 +1,11 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
 import * as schema from "~/db/schema";
+import { setTestDb } from "~/test/testDb";
 
 let testDb: ReturnType<typeof createTestDb>;
 let base: ReturnType<typeof seedBaseData>;
 
-vi.mock("~/db", () => ({
-  get db() {
-    return testDb;
-  },
-}));
-
-// Import after mock so the module picks up our test db
 import {
   generateCoupons,
   getCouponByCode,
@@ -63,6 +57,7 @@ describe("couponService", () => {
   beforeEach(() => {
     testDb = createTestDb();
     base = seedBaseData(testDb);
+    setTestDb(testDb);
   });
 
   describe("generateCoupons", () => {

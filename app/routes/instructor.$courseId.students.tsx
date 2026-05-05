@@ -14,6 +14,8 @@ import { data, isRouteErrorResponse } from "react-router";
 import { db } from "~/db";
 import { modules, lessons } from "~/db/schema";
 import { eq } from "drizzle-orm";
+import { getLevelTitle, getUserGamificationProfiles } from "~/services/gamificationService";
+import { userPoints } from "~/db/schema";
 
 export function meta({ data: loaderData }: Route.MetaArgs) {
   const title = loaderData?.course?.title ?? "Student Roster";
@@ -60,6 +62,12 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   // Get all enrolled students
   const enrolledStudents = getCourseEnrolledStudents(courseId);
 
+  // Batch fetch gamification profiles for all students in a single query
+  const studentIds = enrolledStudents.map(e => e.userId);
+  const profileMap = new Map<number, typeof userPoints.$inferSelect>(
+    getUserGamificationProfiles(studentIds).map((row: typeof userPoints.$inferSelect) => [row.userId, row])
+  );
+
   // Get all lessons with quizzes for this course
   const courseModules = db
     .select({ id: modules.id })
@@ -96,6 +104,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   const students = enrolledStudents.map((enrollment) => {
     const studentUser = getUserById(enrollment.userId);
     const progress = calculateProgress(enrollment.userId, courseId, false, false);
+    const profile = profileMap.get(enrollment.userId);
 
     // Get best quiz attempt for each quiz in this course
     const quizScores = lessonQuizzes.map((lq) => {
@@ -117,6 +126,12 @@ export async function loader({ params, request }: Route.LoaderArgs) {
       completedAt: enrollment.completedAt,
       progress,
       quizScores,
+      gamification: {
+        level: profile?.level ?? 1,
+        levelTitle: profile ? getLevelTitle(profile.level) : "Novice",
+        currentStreak: profile?.currentStreakDays ?? 0,
+        lastActiveDate: profile?.lastActiveDate ?? null,
+      },
     };
   });
 
@@ -239,6 +254,12 @@ export default function InstructorStudentRoster({
                       Progress
                     </th>
                     <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                      Level
+                    </th>
+                    <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                      Streak
+                    </th>
+                    <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
                       Status
                     </th>
                     {quizCount > 0 && (
@@ -278,6 +299,28 @@ export default function InstructorStudentRoster({
                         </td>
                         <td className="px-4 py-3">
                           {progressBar(student.progress)}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-1.5">
+                            <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
+                              {student.gamification.level}
+                            </span>
+                            <span className="text-xs text-muted-foreground">
+                              {student.gamification.levelTitle}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          {student.gamification.currentStreak > 0 ? (
+                            <div className="flex items-center gap-1">
+                              <span>🔥</span>
+                              <span className="text-sm font-medium">
+                                {student.gamification.currentStreak}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">—</span>
+                          )}
                         </td>
                         <td className="px-4 py-3">
                           {student.completedAt ? (

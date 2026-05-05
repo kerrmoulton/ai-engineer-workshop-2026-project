@@ -1,5 +1,5 @@
 import { eq, and, isNull } from "drizzle-orm";
-import { db } from "~/db";
+import { getDb } from "~/db";
 import { coupons, purchases, enrollments } from "~/db/schema";
 import crypto from "crypto";
 
@@ -19,7 +19,7 @@ export function generateCoupons(
 ) {
   const created: (typeof coupons.$inferSelect)[] = [];
   for (let i = 0; i < quantity; i++) {
-    const coupon = db
+    const coupon = getDb()
       .insert(coupons)
       .values({
         teamId,
@@ -35,18 +35,18 @@ export function generateCoupons(
 }
 
 export function getCouponByCode(code: string) {
-  return db.select().from(coupons).where(eq(coupons.code, code)).get();
+  return getDb().select().from(coupons).where(eq(coupons.code, code)).get();
 }
 
 export function getCouponsForTeam(teamId: number, courseId?: number) {
   if (courseId !== undefined) {
-    return db
+    return getDb()
       .select()
       .from(coupons)
       .where(and(eq(coupons.teamId, teamId), eq(coupons.courseId, courseId)))
       .all();
   }
-  return db.select().from(coupons).where(eq(coupons.teamId, teamId)).all();
+  return getDb().select().from(coupons).where(eq(coupons.teamId, teamId)).all();
 }
 
 export type RedeemResult =
@@ -70,7 +70,7 @@ export function redeemCoupon(
   }
 
   // 3. Check if user is already enrolled
-  const existingEnrollment = db
+  const existingEnrollment = getDb()
     .select()
     .from(enrollments)
     .where(
@@ -86,7 +86,7 @@ export function redeemCoupon(
   }
 
   // 4. Country check: match purchaser's country
-  const purchase = db
+  const purchase = getDb()
     .select()
     .from(purchases)
     .where(eq(purchases.id, coupon.purchaseId))
@@ -101,7 +101,7 @@ export function redeemCoupon(
   }
 
   // 5. Redeem: mark coupon consumed + enroll user
-  db.update(coupons)
+  getDb().update(coupons)
     .set({
       redeemedByUserId: userId,
       redeemedAt: new Date().toISOString(),
@@ -109,7 +109,7 @@ export function redeemCoupon(
     .where(eq(coupons.id, coupon.id))
     .run();
 
-  const enrollment = db
+  const enrollment = getDb()
     .insert(enrollments)
     .values({ userId, courseId: coupon.courseId })
     .returning()

@@ -93,7 +93,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   );
 
   // Build coupon rows with redeemer email
-  const couponRows: CouponRow[] = allCoupons.map((coupon) => {
+  const couponRows: CouponRow[] = allCoupons.map((coupon: ReturnType<typeof getCouponsForTeam>[number]) => {
     let redeemedByEmail: string | null = null;
     if (coupon.redeemedByUserId !== null) {
       const user = getUserById(coupon.redeemedByUserId);

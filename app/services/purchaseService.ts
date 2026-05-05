@@ -1,5 +1,5 @@
 import { eq, and } from "drizzle-orm";
-import { db } from "~/db";
+import { getDb } from "~/db";
 import { purchases } from "~/db/schema";
 import { getOrCreateTeamForUser } from "./teamService";
 import { generateCoupons } from "./couponService";
@@ -14,7 +14,7 @@ export function createPurchase(
   pricePaid: number,
   country: string | null
 ) {
-  return db
+  return getDb()
     .insert(purchases)
     .values({ userId, courseId, pricePaid, country })
     .returning()
@@ -22,7 +22,7 @@ export function createPurchase(
 }
 
 export function findPurchase(userId: number, courseId: number) {
-  return db
+  return getDb()
     .select()
     .from(purchases)
     .where(and(eq(purchases.userId, userId), eq(purchases.courseId, courseId)))
@@ -30,11 +30,11 @@ export function findPurchase(userId: number, courseId: number) {
 }
 
 export function getPurchasesByUser(userId: number) {
-  return db.select().from(purchases).where(eq(purchases.userId, userId)).all();
+  return getDb().select().from(purchases).where(eq(purchases.userId, userId)).all();
 }
 
 export function getPurchasesByCourse(courseId: number) {
-  return db
+  return getDb()
     .select()
     .from(purchases)
     .where(eq(purchases.courseId, courseId))
