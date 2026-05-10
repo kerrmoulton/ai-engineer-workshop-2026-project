@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { Link, useFetcher, useNavigate } from "react-router";
+import { Link, useFetcher } from "react-router";
 import { toast } from "sonner";
 import type { Route } from "./+types/courses.$slug.lessons.$lessonId";
 import {
@@ -55,6 +55,7 @@ import { resolveCountry } from "~/lib/country.server";
 import { checkPppAccess, COUNTRIES } from "~/lib/ppp";
 import { findPurchase } from "~/services/purchaseService";
 import { parseFormData, parseParams } from "~/lib/validation";
+import { getUserGamificationProfile } from "~/services/gamificationService";
 
 const lessonParamsSchema = z.object({
   slug: z.string().min(1),
@@ -218,6 +219,9 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     }>;
   } | null = null;
   let bestAttempt: { score: number; passed: boolean } | null = null;
+  const canAttemptQuiz =
+    lessonStatus === LessonProgressStatus.InProgress ||
+    lessonStatus === LessonProgressStatus.Completed;
 
   if (quizRecord) {
     const quizData = getQuizWithQuestions(quizRecord.id);
@@ -275,6 +279,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     nextLesson,
     quiz,
     bestAttempt,
+    canAttemptQuiz,
     lastWatchPosition,
     watchProgress,
     lessonProgressMap,
@@ -301,14 +306,44 @@ export async function action({ params, request }: Route.ActionArgs) {
   const intent = formData.get("intent");
 
   if (intent === "mark-complete") {
-    markLessonComplete(currentUserId, lessonId);
-    return { success: true };
+    const progress = markLessonComplete(currentUserId, lessonId);
+    return {
+      success: true,
+      xpAwarded: progress.xpAwarded,
+      levelUp: progress.levelUp,
+      courseComplete: progress.courseComplete,
+      gamificationProfile: getUserGamificationProfile(currentUserId),
+    };
   }
 
   if (intent === "submit-quiz") {
     const quizId = Number(formData.get("quizId"));
     if (isNaN(quizId)) {
       throw data("Invalid quiz ID", { status: 400 });
+    }
+
+    const lesson = getLessonById(lessonId);
+    if (!lesson) {
+      throw data("Lesson not found", { status: 404 });
+    }
+
+    const mod = getModuleById(lesson.moduleId);
+    if (!mod || mod.courseId !== course.id) {
+      throw data("Lesson not found in this course", { status: 404 });
+    }
+
+    const quiz = getQuizByLessonId(lessonId);
+    if (!quiz || quiz.id !== quizId) {
+      throw data("Quiz not found for this lesson", { status: 404 });
+    }
+
+    const lessonProgress = getLessonProgress(currentUserId, lessonId);
+    const canAttemptQuiz =
+      lessonProgress?.status === LessonProgressStatus.InProgress ||
+      lessonProgress?.status === LessonProgressStatus.Completed;
+
+    if (!canAttemptQuiz) {
+      throw data("Start the lesson before taking the quiz.", { status: 403 });
     }
 
     // Collect answers: form fields named "question-{questionId}" with value = optionId
@@ -376,6 +411,7 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
     nextLesson,
     quiz,
     bestAttempt,
+    canAttemptQuiz,
     lastWatchPosition,
     watchProgress,
     lessonProgressMap,
@@ -384,9 +420,9 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
     pppPurchaseCountry,
   } = loaderData;
   const [autoplay, toggleAutoplay] = useAutoplay();
+  const [showXpFeedback, setShowXpFeedback] = useState(false);
   const fetcher = useFetcher({ key: `mark-complete-${lesson.id}` });
   const quizFetcher = useFetcher({ key: `quiz-${lesson.id}` });
-  const navigate = useNavigate();
 
   const isMarking =
     fetcher.state !== "idle" &&
@@ -397,12 +433,13 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
   const isCompleted =
     lessonStatus === LessonProgressStatus.Completed || justCompleted;
 
-  // Navigate to next lesson after marking complete
   useEffect(() => {
-    if (justCompleted && nextLesson) {
-      navigate(`/courses/${course.slug}/lessons/${nextLesson.id}`);
-    }
-  }, [justCompleted, nextLesson, course.slug, navigate]);
+    if (!fetcher.data?.xpAwarded) return;
+
+    setShowXpFeedback(true);
+    const timeout = window.setTimeout(() => setShowXpFeedback(false), 2000);
+    return () => window.clearTimeout(timeout);
+  }, [fetcher.data?.xpAwarded]);
 
   const quizResult = quizFetcher.data?.quizResult ?? null;
   const isSubmittingQuiz = quizFetcher.state !== "idle";
@@ -543,12 +580,31 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
               quizResult={quizResult}
               quizFetcher={quizFetcher}
               isSubmitting={isSubmittingQuiz}
+              canAttempt={canAttemptQuiz}
             />
           )}
 
           {/* Mark Complete / Up Next */}
           {enrolled && currentUserId && (
             <div className="mb-8">
+              {showXpFeedback && fetcher.data?.xpAwarded > 0 && (
+                <div className="mb-3 inline-flex items-center rounded-md bg-green-50 px-3 py-2 text-sm font-semibold text-green-700 ring-1 ring-green-200">
+                  +{fetcher.data.xpAwarded} XP
+                </div>
+              )}
+              {showXpFeedback && fetcher.data?.levelUp && (
+                <div className="mb-3 flex max-w-sm items-center gap-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900">
+                  <Trophy className="size-5 shrink-0" />
+                  <div>
+                    <div className="font-semibold">Level Up!</div>
+                    <div className="text-sm">
+                      Level {fetcher.data.levelUp.toLevel} ·{" "}
+                      {fetcher.data.levelUp.levelTitle}
+                    </div>
+                  </div>
+                </div>
+              )}
+              {fetcher.data?.courseComplete && <CourseCompletionCelebration />}
               {isCompleted ? (
                 <div className="flex items-center gap-3">
                   <div className="flex items-center gap-2 text-green-600">
@@ -640,6 +696,18 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
             )}
           </div>
         </div>
+      </div>
+    </div>
+  );
+}
+
+export function CourseCompletionCelebration() {
+  return (
+    <div className="mb-4 flex max-w-sm items-center gap-3 rounded-md border border-green-200 bg-green-50 px-4 py-3 text-green-900 dark:border-green-900 dark:bg-green-950 dark:text-green-100">
+      <Trophy className="size-5 shrink-0" />
+      <div>
+        <div className="font-semibold">Course Complete!</div>
+        <div className="text-sm">Every lesson in this course is complete.</div>
       </div>
     </div>
   );
@@ -765,12 +833,13 @@ function CurriculumSidebar({
   );
 }
 
-function QuizSection({
+export function QuizSection({
   quiz,
   bestAttempt,
   quizResult,
   quizFetcher,
   isSubmitting,
+  canAttempt,
 }: {
   quiz: {
     id: number;
@@ -792,6 +861,22 @@ function QuizSection({
     grade: string;
     totalCorrect: number;
     totalQuestions: number;
+    xpAwarded: number;
+    perfectBonusAwarded: boolean;
+    levelUp: {
+      fromLevel: number;
+      toLevel: number;
+      levelTitle: string;
+    } | null;
+    gamificationProfile: {
+      totalPoints: number;
+      level: number;
+      levelTitle: string;
+      xpForCurrentLevel: number;
+      xpForNextLevel: number;
+      xpToNextLevel: number;
+      progressPercent: number;
+    };
     questionResults: Array<{
       questionId: number;
       correct: boolean;
@@ -801,6 +886,7 @@ function QuizSection({
   } | null;
   quizFetcher: ReturnType<typeof useFetcher>;
   isSubmitting: boolean;
+  canAttempt: boolean;
 }) {
   const [selectedAnswers, setSelectedAnswers] = useState<
     Record<number, number>
@@ -826,6 +912,24 @@ function QuizSection({
     (q) => selectedAnswers[q.id] !== undefined
   );
   const showResult = quizResult && !retaking;
+
+  if (!canAttempt) {
+    return (
+      <Card className="mb-8">
+        <CardContent className="p-6">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="mt-0.5 size-5 shrink-0 text-amber-600" />
+            <div>
+              <h2 className="font-semibold">{quiz.title}</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Start this lesson before taking the quiz.
+              </p>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
 
   if (showResult) {
     return (
@@ -859,6 +963,76 @@ function QuizSection({
                 </p>
               </div>
             </div>
+          </div>
+
+          <div className="mb-6 rounded-lg border p-4">
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div>
+                <p className="text-xs font-medium uppercase text-muted-foreground">
+                  XP earned
+                </p>
+                <p className="text-2xl font-semibold">
+                  +{quizResult.xpAwarded}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs font-medium uppercase text-muted-foreground">
+                  Total XP
+                </p>
+                <p className="text-2xl font-semibold">
+                  {quizResult.gamificationProfile.totalPoints}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs font-medium uppercase text-muted-foreground">
+                  Level
+                </p>
+                <p className="text-2xl font-semibold">
+                  {quizResult.gamificationProfile.level}{" "}
+                  <span className="text-base font-medium text-muted-foreground">
+                    {quizResult.gamificationProfile.levelTitle}
+                  </span>
+                </p>
+              </div>
+            </div>
+            <div className="mt-4">
+              <div className="h-2 overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full rounded-full bg-primary"
+                  style={{
+                    width: `${Math.min(
+                      Math.max(quizResult.gamificationProfile.progressPercent, 0),
+                      100
+                    )}%`,
+                  }}
+                />
+              </div>
+              <p className="mt-2 text-sm text-muted-foreground">
+                {quizResult.gamificationProfile.xpToNextLevel} XP to next level
+              </p>
+            </div>
+            {quizResult.perfectBonusAwarded && (
+              <p className="mt-4 text-sm font-medium text-green-700 dark:text-green-400">
+                Perfect score! +10 bonus XP
+              </p>
+            )}
+            {quizResult.levelUp && (
+              <div className="mt-4 flex items-center gap-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100">
+                <Trophy className="size-5 shrink-0" />
+                <div>
+                  <div className="font-semibold">Level Up!</div>
+                  <div className="text-sm">
+                    Level {quizResult.levelUp.toLevel} ·{" "}
+                    {quizResult.levelUp.levelTitle}
+                  </div>
+                </div>
+              </div>
+            )}
+            {quizResult.passed && quizResult.xpAwarded === 0 && (
+              <p className="mt-4 text-sm text-muted-foreground">
+                XP already earned for this quiz.
+              </p>
+            )}
           </div>
 
           {/* Per-question results */}

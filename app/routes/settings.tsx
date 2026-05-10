@@ -12,8 +12,9 @@ import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Textarea } from "~/components/ui/textarea";
 import { UserRole } from "~/db/schema";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, Flame, Star, Trophy } from "lucide-react";
 import { data, isRouteErrorResponse, Link } from "react-router";
+import { getUserGamificationProfile } from "~/services/gamificationService";
 
 const settingsSchema = z.object({
   name: z.string().trim().min(1, "Name cannot be empty."),
@@ -50,6 +51,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       bio: currentUser.bio,
       role: currentUser.role,
     },
+    gamificationProfile: getUserGamificationProfile(currentUser.id),
   };
 }
 
@@ -79,7 +81,7 @@ export async function action({ request }: Route.ActionArgs) {
 }
 
 export default function Settings({ loaderData }: Route.ComponentProps) {
-  const { user } = loaderData;
+  const { user, gamificationProfile } = loaderData;
   const fetcher = useFetcher();
   const nameInputRef = useRef<HTMLInputElement>(null);
 
@@ -111,60 +113,105 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
         </p>
       </div>
 
-      <Card className="max-w-md">
-        <CardHeader>
-          <h2 className="text-lg font-semibold">Profile</h2>
-        </CardHeader>
-        <CardContent>
-          <fetcher.Form method="post" className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="name">Name</Label>
-              <Input
-                ref={nameInputRef}
-                id="name"
-                name="name"
-                type="text"
-                defaultValue={user.name}
-                required
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="email">Email</Label>
-              <Input
-                id="email"
-                type="email"
-                value={user.email}
-                disabled
-                className="text-muted-foreground"
-              />
-              <p className="text-xs text-muted-foreground">
-                Email cannot be changed.
-              </p>
-            </div>
-            {user.role === UserRole.Instructor && (
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,28rem)_minmax(0,24rem)]">
+        <Card>
+          <CardHeader>
+            <h2 className="text-lg font-semibold">Profile</h2>
+          </CardHeader>
+          <CardContent>
+            <fetcher.Form method="post" className="space-y-4">
               <div className="space-y-2">
-                <Label htmlFor="bio">Bio</Label>
-                <Textarea
-                  id="bio"
-                  name="bio"
-                  rows={4}
-                  defaultValue={user.bio ?? ""}
-                  placeholder="Tell students about yourself..."
+                <Label htmlFor="name">Name</Label>
+                <Input
+                  ref={nameInputRef}
+                  id="name"
+                  name="name"
+                  type="text"
+                  defaultValue={user.name}
+                  required
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="email">Email</Label>
+                <Input
+                  id="email"
+                  type="email"
+                  value={user.email}
+                  disabled
+                  className="text-muted-foreground"
                 />
                 <p className="text-xs text-muted-foreground">
-                  Your bio is shown on your course pages.
+                  Email cannot be changed.
                 </p>
               </div>
-            )}
-            <Button
-              type="submit"
-              disabled={fetcher.state !== "idle"}
-            >
-              {fetcher.state !== "idle" ? "Saving..." : "Save Changes"}
-            </Button>
-          </fetcher.Form>
-        </CardContent>
-      </Card>
+              {user.role === UserRole.Instructor && (
+                <div className="space-y-2">
+                  <Label htmlFor="bio">Bio</Label>
+                  <Textarea
+                    id="bio"
+                    name="bio"
+                    rows={4}
+                    defaultValue={user.bio ?? ""}
+                    placeholder="Tell students about yourself..."
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Your bio is shown on your course pages.
+                  </p>
+                </div>
+              )}
+              <Button
+                type="submit"
+                disabled={fetcher.state !== "idle"}
+              >
+                {fetcher.state !== "idle" ? "Saving..." : "Save Changes"}
+              </Button>
+            </fetcher.Form>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <h2 className="text-lg font-semibold">Achievement Summary</h2>
+          </CardHeader>
+          <CardContent>
+            <div className="mb-5 flex items-center gap-3">
+              <div className="flex size-12 items-center justify-center rounded-md bg-primary text-primary-foreground">
+                <Trophy className="size-5" />
+              </div>
+              <div>
+                <div className="text-sm text-muted-foreground">
+                  Level {gamificationProfile.level}
+                </div>
+                <div className="text-xl font-semibold">
+                  {gamificationProfile.levelTitle}
+                </div>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              <div className="rounded-md border p-3">
+                <div className="flex items-center gap-2 text-muted-foreground">
+                  <Star className="size-4" />
+                  Total XP
+                </div>
+                <div className="mt-1 text-2xl font-semibold">
+                  {gamificationProfile.totalPoints}
+                </div>
+              </div>
+              <div className="space-y-2">
+                <div className="rounded-md border p-3">
+                  <div className="flex items-center gap-2 text-muted-foreground">
+                    <Flame className="size-4" />
+                    Longest streak
+                  </div>
+                  <div className="mt-1 text-2xl font-semibold">
+                    {gamificationProfile.longestStreak} days
+                  </div>
+                </div>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
     </div>
   );
 }

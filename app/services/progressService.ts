@@ -8,6 +8,7 @@ import {
   enrollments,
   LessonProgressStatus,
 } from "~/db/schema";
+import { awardLessonCompletionPoints } from "./gamificationService";
 
 // ─── Progress Service ───
 // Handles lesson completion tracking and course progress calculation.
@@ -59,7 +60,7 @@ export function markLessonComplete(userId: number, lessonId: number) {
   const existing = getLessonProgress(userId, lessonId);
 
   if (existing) {
-    return db
+    const progress = db
       .update(lessonProgress)
       .set({
         status: LessonProgressStatus.Completed,
@@ -68,9 +69,21 @@ export function markLessonComplete(userId: number, lessonId: number) {
       .where(eq(lessonProgress.id, existing.id))
       .returning()
       .get();
+
+    if (existing.status === LessonProgressStatus.Completed) {
+      return { ...progress, xpAwarded: 0, levelUp: null, courseComplete: false };
+    }
+
+    const award = awardLessonCompletionPoints(userId, lessonId);
+    return {
+      ...progress,
+      xpAwarded: award.pointsAwarded,
+      levelUp: award.levelUp,
+      courseComplete: didCompleteCourse(userId, lessonId),
+    };
   }
 
-  return db
+  const progress = db
     .insert(lessonProgress)
     .values({
       userId,
@@ -80,6 +93,14 @@ export function markLessonComplete(userId: number, lessonId: number) {
     })
     .returning()
     .get();
+
+  const award = awardLessonCompletionPoints(userId, lessonId);
+  return {
+    ...progress,
+    xpAwarded: award.pointsAwarded,
+    levelUp: award.levelUp,
+    courseComplete: didCompleteCourse(userId, lessonId),
+  };
 }
 
 export function markLessonInProgress(userId: number, lessonId: number) {
@@ -137,6 +158,39 @@ function getCourseLessonIds(courseId: number): number[] {
     .all();
 
   return courseLessons.map((l) => l.id);
+}
+
+function getCourseIdForLesson(lessonId: number) {
+  const lesson = db
+    .select({ courseId: modules.courseId })
+    .from(lessons)
+    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .where(eq(lessons.id, lessonId))
+    .get();
+
+  return lesson?.courseId ?? null;
+}
+
+function didCompleteCourse(userId: number, lessonId: number) {
+  const courseId = getCourseIdForLesson(lessonId);
+  if (!courseId) return false;
+
+  const lessonIds = getCourseLessonIds(courseId);
+  if (lessonIds.length === 0) return false;
+
+  const completedCount = db
+    .select({ count: sql<number>`count(*)` })
+    .from(lessonProgress)
+    .where(
+      and(
+        eq(lessonProgress.userId, userId),
+        eq(lessonProgress.status, LessonProgressStatus.Completed),
+        or(...lessonIds.map((id) => eq(lessonProgress.lessonId, id)))!
+      )
+    )
+    .get();
+
+  return (completedCount?.count ?? 0) === lessonIds.length;
 }
 
 export function calculateProgress(

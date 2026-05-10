@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { eq } from "drizzle-orm";
 import { createTestDb, seedBaseData } from "~/test/setup";
 import * as schema from "~/db/schema";
 
@@ -98,6 +99,48 @@ describe("progressService", () => {
       const progress = markLessonComplete(base.user.id, lessons[0].id);
 
       expect(progress.status).toBe(schema.LessonProgressStatus.Completed);
+    });
+
+    it("returns courseComplete when completing the final incomplete lesson in a course", () => {
+      const { lessons } = createModuleWithLessons(base.course.id, "Module 1", 1, 2);
+      markLessonComplete(base.user.id, lessons[0].id);
+
+      const progress = markLessonComplete(base.user.id, lessons[1].id);
+
+      expect(progress.courseComplete).toBe(true);
+      expect(progress.xpAwarded).toBe(10);
+      expect(
+        testDb
+          .select()
+          .from(schema.pointTransactions)
+          .where(eq(schema.pointTransactions.userId, base.user.id))
+          .all()
+      ).toHaveLength(2);
+    });
+
+    it("does not return courseComplete when completing a non-final lesson", () => {
+      const { lessons } = createModuleWithLessons(base.course.id, "Module 1", 1, 2);
+
+      const progress = markLessonComplete(base.user.id, lessons[0].id);
+
+      expect(progress.courseComplete).toBe(false);
+    });
+
+    it("does not award XP or return courseComplete for an already completed final lesson", () => {
+      const { lessons } = createModuleWithLessons(base.course.id, "Module 1", 1, 1);
+      markLessonComplete(base.user.id, lessons[0].id);
+
+      const progress = markLessonComplete(base.user.id, lessons[0].id);
+
+      expect(progress.courseComplete).toBe(false);
+      expect(progress.xpAwarded).toBe(0);
+      expect(
+        testDb
+          .select()
+          .from(schema.pointTransactions)
+          .where(eq(schema.pointTransactions.userId, base.user.id))
+          .all()
+      ).toHaveLength(1);
     });
   });
 

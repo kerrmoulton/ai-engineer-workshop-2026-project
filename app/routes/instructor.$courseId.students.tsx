@@ -5,6 +5,7 @@ import { getCourseEnrolledStudents } from "~/services/enrollmentService";
 import { getUserById } from "~/services/userService";
 import { calculateProgress } from "~/services/progressService";
 import { getQuizByLessonId, getBestAttempt } from "~/services/quizService";
+import { getUserGamificationProfile } from "~/services/gamificationService";
 import { getCurrentUserId } from "~/lib/session";
 import { UserRole } from "~/db/schema";
 import { Card, CardContent } from "~/components/ui/card";
@@ -117,6 +118,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
       completedAt: enrollment.completedAt,
       progress,
       quizScores,
+      gamificationProfile: getUserGamificationProfile(enrollment.userId),
     };
   });
 
@@ -158,6 +160,22 @@ function quizScoreBadge(score: number | null, passed: boolean | null) {
     <span className="inline-flex items-center rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800 dark:bg-red-900/30 dark:text-red-400">
       {percentage}%
     </span>
+  );
+}
+
+function formatLastActiveDate(lastActiveDate: string | null) {
+  if (!lastActiveDate) {
+    return "No activity yet";
+  }
+
+  return new Date(`${lastActiveDate}T00:00:00.000Z`).toLocaleDateString(
+    "en-US",
+    {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      timeZone: "UTC",
+    }
   );
 }
 
@@ -239,6 +257,18 @@ export default function InstructorStudentRoster({
                       Progress
                     </th>
                     <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                      XP
+                    </th>
+                    <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                      Level
+                    </th>
+                    <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                      Streak
+                    </th>
+                    <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                      Last Active
+                    </th>
+                    <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
                       Status
                     </th>
                     {quizCount > 0 && (
@@ -278,6 +308,25 @@ export default function InstructorStudentRoster({
                         </td>
                         <td className="px-4 py-3">
                           {progressBar(student.progress)}
+                        </td>
+                        <td className="px-4 py-3 text-sm font-medium">
+                          {student.gamificationProfile.totalPoints}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="text-sm font-medium">
+                            Level {student.gamificationProfile.level}
+                          </div>
+                          <div className="text-xs text-muted-foreground">
+                            {student.gamificationProfile.levelTitle}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-sm">
+                          {student.gamificationProfile.currentStreak} days
+                        </td>
+                        <td className="px-4 py-3 text-sm text-muted-foreground">
+                          {formatLastActiveDate(
+                            student.gamificationProfile.lastActiveDate
+                          )}
                         </td>
                         <td className="px-4 py-3">
                           {student.completedAt ? (

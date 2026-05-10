@@ -6,11 +6,10 @@ if [ -z "$1" ]; then
   exit 1
 fi
 
-# jq filter to extract streaming text from assistant messages
-stream_text='select(.type == "assistant").message.content[]? | select(.type == "text").text // empty | gsub("\n"; "\r\n") | . + "\r\n\n"'
-
-# jq filter to extract final result
-final_result='select(.type == "result").result // empty'
+# Codex JSONL emits assistant text as:
+# {"type":"item.completed","item":{"type":"agent_message","text":"..."}}
+stream_text='select(.type == "item.completed" and .item.type == "agent_message") | .item.text // empty | gsub("\n"; "\r\n") | . + "\r\n\n"'
+final_result='select(.type == "item.completed" and .item.type == "agent_message") | .item.text // empty'
 
 for ((i=1; i<=$1; i++)); do
   tmpfile=$(mktemp)
@@ -19,11 +18,16 @@ for ((i=1; i<=$1; i++)); do
   commits=$(git log -n 5 --format="%H%n%ad%n%B---" --date=short 2>/dev/null || echo "No commits found")
   issues=$(cat issues/*.md 2>/dev/null || echo "No issues found")
   prompt=$(cat ralph/prompt.md)
+  codex_args=(
+    -a "${CODEX_APPROVAL:-never}"
+    exec
+    --json
+    --sandbox "${CODEX_SANDBOX:-workspace-write}"
+  )
 
-  docker sandbox run claude . -- \
-    --verbose \
-    --print \
-    --output-format stream-json \
+  echo "=== Codex AFK iteration $i / $1 ==="
+
+  codex "${codex_args[@]}" \
     "Previous commits: $commits Issues: $issues $prompt" \
   | grep --line-buffered '^{' \
   | tee "$tmpfile" \
@@ -32,7 +36,7 @@ for ((i=1; i<=$1; i++)); do
   result=$(jq -r "$final_result" "$tmpfile")
 
   if [[ "$result" == *"<promise>NO MORE TASKS</promise>"* ]]; then
-    echo "Ralph complete after $i iterations."
+    echo "Codex AFK complete after $i iteration(s)."
     exit 0
   fi
 done

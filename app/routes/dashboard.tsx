@@ -9,6 +9,8 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { AlertTriangle, BookOpen, CheckCircle2, GraduationCap, PlayCircle } from "lucide-react";
 import { CourseImage } from "~/components/course-image";
 import { data, isRouteErrorResponse } from "react-router";
+import { getUserGamificationProfile } from "~/services/gamificationService";
+import { GamificationWidget } from "~/components/gamification-widget";
 
 export function meta() {
   return [
@@ -26,6 +28,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     });
   }
 
+  const gamificationProfile = getUserGamificationProfile(currentUserId);
   const enrolledCourses = getUserEnrolledCourses(currentUserId);
 
   const coursesWithProgress = enrolledCourses.map((enrollment) => {
@@ -59,7 +62,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   const completedCourses = coursesWithProgress.filter((c) => c.isCompleted);
   const inProgressCourses = coursesWithProgress.filter((c) => !c.isCompleted);
 
-  return { inProgressCourses, completedCourses };
+  return { inProgressCourses, completedCourses, gamificationProfile };
 }
 
 function DashboardCardSkeleton() {
@@ -102,7 +105,7 @@ export function HydrateFallback() {
 }
 
 export default function Dashboard({ loaderData }: Route.ComponentProps) {
-  const { inProgressCourses, completedCourses } = loaderData;
+  const { inProgressCourses, completedCourses, gamificationProfile } = loaderData;
   const totalCourses = inProgressCourses.length + completedCourses.length;
 
   return (
@@ -121,6 +124,10 @@ export default function Dashboard({ loaderData }: Route.ComponentProps) {
         <p className="mt-1 text-muted-foreground">
           Track your learning progress
         </p>
+      </div>
+
+      <div className="mb-8 max-w-2xl">
+        <GamificationWidget profile={gamificationProfile} />
       </div>
 
       {totalCourses === 0 ? (

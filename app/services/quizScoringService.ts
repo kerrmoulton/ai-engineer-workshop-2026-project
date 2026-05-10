@@ -7,6 +7,10 @@ import {
   quizAttempts,
   quizAnswers,
 } from "~/db/schema";
+import {
+  awardQuizPassingPoints,
+  getUserGamificationProfile,
+} from "./gamificationService";
 import Database from "better-sqlite3";
 
 const rawDb = new Database("data.db");
@@ -234,7 +238,7 @@ export function computeResult(
     }
 
     const scoreValue = total > 0 ? correct / total : 0;
-    const passed = scoreValue > 0.7;
+    const passed = scoreValue >= quiz.passingScore;
     const grade = calculateGrade(scoreValue);
 
     const attempt = db
@@ -260,6 +264,15 @@ export function computeResult(
       }
     }
 
+    const xpOutcome = passed
+      ? awardQuizPassingPoints(userId, quizId, scoreValue === 1)
+      : {
+          pointsAwarded: 0,
+          perfectBonusAwarded: false,
+          profile: getUserGamificationProfile(userId),
+          levelUp: null,
+        };
+
     return {
       attemptId: attempt.id,
       score: scoreValue,
@@ -267,6 +280,10 @@ export function computeResult(
       grade,
       totalCorrect: correct,
       totalQuestions: total,
+      xpAwarded: xpOutcome.pointsAwarded,
+      perfectBonusAwarded: xpOutcome.perfectBonusAwarded,
+      gamificationProfile: xpOutcome.profile,
+      levelUp: xpOutcome.levelUp,
       questionResults,
     };
   } catch (e) {
